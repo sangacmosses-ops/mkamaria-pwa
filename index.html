@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="sw">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>#mkamariaAi — Match & Slip Bot</title>
+  <link rel="manifest" href="/manifest.json" />
+  <meta name="theme-color" content="#0f172a" />
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #111827;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      display: flex; flex-direction: column; height: 100dvh;
+    }
+    header {
+      padding: 12px 16px; background: var(--panel); border-bottom: 1px solid var(--border);
+      display: flex; justify-content: space-between; align-items: center;
+    }
+    header h1 { margin: 0; font-size: 1rem; }
+    header span { font-size: 0.78rem; color: var(--accent); }
+    .chips {
+      display: flex; gap: 8px; overflow-x: auto; padding: 10px 12px;
+      background: var(--panel); border-bottom: 1px solid var(--border);
+    }
+    .chip {
+      white-space: nowrap; background: var(--card); color: var(--text);
+      border: 1px solid var(--border); border-radius: 999px;
+      padding: 6px 12px; font-size: 0.8rem; cursor: pointer;
+    }
+    main {
+      flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px;
+    }
+    .msg {
+      max-width: 88%; padding: 10px 12px; border-radius: 12px;
+      line-height: 1.45; font-size: 0.92rem; white-space: pre-wrap;
+    }
+    .bot { background: var(--card); align-self: flex-start; border: 1px solid var(--border); }
+    .user { background: #14532d; align-self: flex-end; }
+    .preview { max-width: 220px; border-radius: 8px; margin-top: 6px; display: block; }
+    .composer {
+      padding: 10px 12px; background: var(--panel); border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 8px;
+    }
+    .row { display: flex; gap: 8px; align-items: center; }
+    input[type="text"] {
+      flex: 1; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text); font-size: 0.95rem;
+    }
+    button.send {
+      padding: 10px 14px; border-radius: 10px; border: none;
+      background: var(--accent); color: #052e16; font-weight: 700; cursor: pointer;
+    }
+    .meta-row { display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>#mkamariaAi Bot</h1>
+    <span>PWA Ready</span>
+  </header>
+
+  <div class="chips">
+    <button class="chip" data-q="Chambua mechi kuu za leo: toa Corners, Cards, HT/FT na Value check.">Corners & Cards</button>
+    <button class="chip" data-q="Nipe mkeka wa odds 5-8 wenye mchanganyiko wa Safe + Props/Combos.">Nipe Mkeka</button>
+    <button class="chip" data-q="Kagua odds hizi na uniambie implied prob, overround (vig), na kama kuna value: ">Odds Check</button>
+    <button class="chip" data-q="Gawanya mkeka ninaotuma katika Safe na Value, kisha punguza hatari.">Split & Trim</button>
+  </div>
+
+  <main id="chat">
+    <div class="msg bot">Karibu #mkamariaAi Chat Bot.
+Tuma jina la mechi, odds za kampuni, au screenshot ya mkeka. Nitakuchambulia masoko ya ziada (corners, cards, props, HT/FT) na kuangalia value ya odds.</div>
+  </main>
+
+  <form class="composer" id="form">
+    <div class="meta-row">
+      <label style="cursor:pointer;">
+        📎 Screenshot ya mkeka
+        <input type="file" id="imgInput" accept="image/*" style="display:none;" />
+      </label>
+      <span id="imgName">Hakuna picha</span>
+    </div>
+    <div class="row">
+      <input type="text" id="promptInput" placeholder="Andika swali au bandika odds..." required />
+      <button class="send" type="submit">Tuma</button>
+    </div>
+  </form>
+
+  <script>
+    // Weka URL ya backend yako baadaye (mfano https://mkamaria-api.yourname.workers.dev/api/chat)
+    const API_ENDPOINT = "/.netlify/functions/chat";
+;
+
+    const chat = document.getElementById("chat");
+    const form = document.getElementById("form");
+    const promptInput = document.getElementById("promptInput");
+    const imgInput = document.getElementById("imgInput");
+    const imgName = document.getElementById("imgName");
+    let currentImageBase64 = null;
+    let currentImageMime = null;
+
+    imgInput.addEventListener("change", () => {
+      const file = imgInput.files?.[0];
+      if (!file) return;
+      imgName.textContent = file.name;
+      currentImageMime = file.type || "image/jpeg";
+      const reader = new FileReader();
+      reader.onload = () => {
+        currentImageBase64 = String(reader.result).split(",")[1] || null;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    document.querySelectorAll(".chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        promptInput.value = btn.dataset.q;
+        promptInput.focus();
+      });
+    });
+
+    function addMsg(text, who, imgDataUrl = null) {
+      const div = document.createElement("div");
+      div.className = `msg ${who}`;
+      div.textContent = text;
+      if (imgDataUrl) {
+        const img = document.createElement("img");
+        img.src = imgDataUrl;
+        img.className = "preview";
+        div.appendChild(img);
+      }
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+      return div;
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const text = promptInput.value.trim();
+      if (!text && !currentImageBase64) return;
+
+      const previewUrl = currentImageBase64 ? `data:${currentImageMime};base64,${currentImageBase64}` : null;
+      addMsg(text || "[Screenshot ya mkeka]", "user", previewUrl);
+
+      const payload = {
+        message: text,
+        image: currentImageBase64 ? { mimeType: currentImageMime, data: currentImageBase64 } : null
+      };
+
+      promptInput.value = "";
+      imgInput.value = "";
+      imgName.textContent = "Hakuna picha";
+      currentImageBase64 = null;
+      currentImageMime = null;
+
+      const pending = addMsg("Ninachambua mechi na kuangalia odds...", "bot");
+
+      if (!API_ENDPOINT) {
+        pending.textContent = "UI iko tayari! Hatua inayofuata ni kuweka API_ENDPOINT ya backend yako (Worker/Function) ili bot ianze kuvuta data, kuendesha hesabu za odds, na kujibu.";
+        return;
+      }
+
+      try {
+        const res = await fetch(API_ENDPOINT, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        pending.textContent = data.reply || "Hakuna jibu lililorudi.";
+      } catch {
+        pending.textContent = "Imeshindwa kuwasiliana na backend. Hakikisha API_ENDPOINT na CORS viko sawa.";
+      }
+    });
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>

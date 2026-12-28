@@ -1,0 +1,11 @@
+{
+  "name": "#mkamariaAi Match & Slip Bot",
+  "short_name": "mkamariaAi",
+  "description": "PWA Chat Bot ya uchambuzi wa soka, masoko ya ziada, odds/value, na usimamizi wa mikeka.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b1020",
+  "theme_color": "#0f172a"
+}

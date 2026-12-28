@@ -1,0 +1,119 @@
+import { analyzeMarketVig, evaluateValue, summarizeSlip } from "../../backend/oddsEngine.js";
+
+function json(data, statusCode = 200) {
+  return {
+    statusCode,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data)
+  };
+}
+
+function extractOdds(text = "") {
+  const found = text.match(/\b\d+\.\d{2}\b/g) || [];
+  const nums = found.map(Number).filter((n) => n > 1.01 && n < 50);
+  return nums.length >= 2 ? nums.slice(0, 6) : null;
+}
+
+async function getTodayFixtures(token) {
+  if (!token) return { ok: false, matches: [] };
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const res = await fetch(
+      `https://api.football-data.org/v4/matches?dateFrom=${today}&dateTo=${today}`,
+      { headers: { "X-Auth-Token": token } }
+    );
+    if (!res.ok) return { ok: false, matches: [] };
+    const data = await res.json();
+    const matches = (data.matches || []).slice(0, 20).map((m) => ({
+      competition: m.competition?.name,
+      home: m.homeTeam?.name,
+      away: m.awayTeam?.name,
+      status: m.status
+    }));
+    return { ok: true, matches };
+  } catch {
+    return { ok: false, matches: [] };
+  }
+}
+
+export async function handler(event) {
+  if (event.httpMethod !== "POST") {
+    return json({ error: "Method not allowed" }, 405);
+  }
+
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    return json({ reply: "Kosa: GEMINI_API_KEY haijawekwa kwenye Netlify Environment variables." }, 500);
+  }
+
+  let body;
+  try {
+    body = JSON.parse(event.body || "{}");
+  } catch {
+    return json({ reply: "Ombi limefika likiwa na JSON mbovu." }, 400);
+  }
+
+  const message = String(body.message || "").trim();
+  const image = body.image && body.image.data && body.image.mimeType ? body.image : null;
+  if (!message && !image) {
+    return json({ reply: "Tuma ujumbe, odds, au screenshot ya mkeka." }, 400);
+  }
+
+  const fixtures = await getTodayFixtures(process.env.FOOTBALL_DATA_TOKEN);
+  const oddsList = extractOdds(message);
+  const vigReport = oddsList ? analyzeMarketVig(oddsList) : null;
+  const slipSummary = oddsList
+    ? summarizeSlip(oddsList.map((odds, i) => ({ leg: i + 1, odds })))
+    : null;
+  const valueCheck =
+    typeof body.modelProb === "number" && oddsList?.[0]
+      ? evaluateValue(body.modelProb, oddsList[0])
+      : null;
+
+  const prompt = `
+Wewe ni #mkamariaAi Chat Bot — msaidizi wa uchambuzi wa soka, masoko ya ziada, na mikeka.
+- Usitungie mechi, matokeo, tarehe, au odds zisizopo.
+- Jadili masoko ya ziada (Corners, Cards, HT/FT, Draw No Bet, Combo/Builder, Props pale data inapotosha/kuruhusu) pamoja na hatari.
+- Tumia vigReport, slipSummary, na valueCheck kama zipo.
+- Ukigawanya/kupunguza mkeka, toa Safe/Trimmed na Value/Props.
+- Weka tahadhari fupi: si ushindi wa 100%, simamia bankroll.
+Jibu kwa Kiswahili safi na kifupi.
+
+DATA: ${JSON.stringify({ fixtures, vigReport, slipSummary, valueCheck })}
+SWALI: ${message || "Chambua screenshot hii ya mkeka."}
+`.trim();
+
+  const parts = [{ text: prompt }];
+  if (image) {
+    parts.push({ inlineData: { mimeType: image.mimeType, data: image.data } });
+  }
+
+  try {
+    const res = await fetch(
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey
+        },
+        body: JSON.stringify({ contents: [{ role: "user", parts }] })
+      }
+    );
+
+    if (!res.ok) {
+      return json({ reply: `Gemini API ilirudisha ${res.status}. Kagua GEMINI_API_KEY.` }, 502);
+    }
+
+    const data = await res.json();
+    const reply =
+      data.candidates?.[0]?.content?.parts
+        ?.map((p) => p.text || "")
+        .join("")
+        .trim() || "Sikupata jibu.";
+
+    return json({ reply, math: { vigReport, slipSummary, valueCheck } });
+  } catch {
+    return json({ reply: "Hitilafu ya mtandao wakati wa kuita Gemini." }, 502);
+  }
+}
