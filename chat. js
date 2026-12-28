@@ -1,4 +1,26 @@
-import { analyzeMarketVig, evaluateValue, summarizeSlip } from "../../backend/oddsEngine.js";
+function impliedProb(odds) {
+  const o = Number(odds);
+  return Number.isFinite(o) && o > 1 ? 1 / o : null;
+}
+
+function analyzeMarketVig(oddsList = []) {
+  const probs = oddsList.map(impliedProb);
+  if (probs.some((p) => p === null)) return { valid: false };
+  const totalImplied = probs.reduce((s, p) => s + p, 0);
+  const overroundPct = (totalImplied - 1) * 100;
+  const fairProbs = probs.map((p) => p / totalImplied);
+  return {
+    valid: true,
+    overroundPct: Number(overroundPct.toFixed(2)),
+    fairOdds: fairProbs.map((p) => Number((1 / p).toFixed(2)))
+  };
+}
+
+function summarizeSlip(oddsList = []) {
+  const valid = oddsList.filter((o) => Number(o) > 1);
+  const totalOdds = valid.reduce((a, b) => a * Number(b), 1);
+  return { count: valid.length, totalOdds: Number(totalOdds.toFixed(2)) };
+}
 
 function json(data, statusCode = 200) {
   return {
@@ -8,34 +30,6 @@ function json(data, statusCode = 200) {
   };
 }
 
-function extractOdds(text = "") {
-  const found = text.match(/\b\d+\.\d{2}\b/g) || [];
-  const nums = found.map(Number).filter((n) => n > 1.01 && n < 50);
-  return nums.length >= 2 ? nums.slice(0, 6) : null;
-}
-
-async function getTodayFixtures(token) {
-  if (!token) return { ok: false, matches: [] };
-  const today = new Date().toISOString().slice(0, 10);
-  try {
-    const res = await fetch(
-      `https://api.football-data.org/v4/matches?dateFrom=${today}&dateTo=${today}`,
-      { headers: { "X-Auth-Token": token } }
-    );
-    if (!res.ok) return { ok: false, matches: [] };
-    const data = await res.json();
-    const matches = (data.matches || []).slice(0, 20).map((m) => ({
-      competition: m.competition?.name,
-      home: m.homeTeam?.name,
-      away: m.awayTeam?.name,
-      status: m.status
-    }));
-    return { ok: true, matches };
-  } catch {
-    return { ok: false, matches: [] };
-  }
-}
-
 export async function handler(event) {
   if (event.httpMethod !== "POST") {
     return json({ error: "Method not allowed" }, 405);
@@ -43,43 +37,31 @@ export async function handler(event) {
 
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    return json({ reply: "Kosa: GEMINI_API_KEY haijawekwa kwenye Netlify Environment variables." }, 500);
+    return json({ reply: "Kosa: GEMINI_API_KEY haijawekwa kwenye Netlify." }, 500);
   }
 
-  let body;
+  let body = {};
   try {
     body = JSON.parse(event.body || "{}");
   } catch {
-    return json({ reply: "Ombi limefika likiwa na JSON mbovu." }, 400);
+    return json({ reply: "JSON mbovu." }, 400);
   }
 
   const message = String(body.message || "").trim();
   const image = body.image && body.image.data && body.image.mimeType ? body.image : null;
   if (!message && !image) {
-    return json({ reply: "Tuma ujumbe, odds, au screenshot ya mkeka." }, 400);
+    return json({ reply: "Tuma ujumbe au screenshot." }, 400);
   }
 
-  const fixtures = await getTodayFixtures(process.env.FOOTBALL_DATA_TOKEN);
-  const oddsList = extractOdds(message);
-  const vigReport = oddsList ? analyzeMarketVig(oddsList) : null;
-  const slipSummary = oddsList
-    ? summarizeSlip(oddsList.map((odds, i) => ({ leg: i + 1, odds })))
-    : null;
-  const valueCheck =
-    typeof body.modelProb === "number" && oddsList?.[0]
-      ? evaluateValue(body.modelProb, oddsList[0])
-      : null;
+  const found = (message.match(/\b\d+\.\d{2}\b/g) || []).map(Number).filter((n) => n > 1.01 && n < 50);
+  const vigReport = found.length >= 2 ? analyzeMarketVig(found.slice(0, 6)) : null;
+  const slipSummary = found.length >= 2 ? summarizeSlip(found.slice(0, 6)) : null;
 
   const prompt = `
-Wewe ni #mkamariaAi Chat Bot — msaidizi wa uchambuzi wa soka, masoko ya ziada, na mikeka.
-- Usitungie mechi, matokeo, tarehe, au odds zisizopo.
-- Jadili masoko ya ziada (Corners, Cards, HT/FT, Draw No Bet, Combo/Builder, Props pale data inapotosha/kuruhusu) pamoja na hatari.
-- Tumia vigReport, slipSummary, na valueCheck kama zipo.
-- Ukigawanya/kupunguza mkeka, toa Safe/Trimmed na Value/Props.
-- Weka tahadhari fupi: si ushindi wa 100%, simamia bankroll.
-Jibu kwa Kiswahili safi na kifupi.
-
-DATA: ${JSON.stringify({ fixtures, vigReport, slipSummary, valueCheck })}
+Wewe ni #mkamariaAi Chat Bot. Jibu kwa Kiswahili kifupi na chenye mpangilio.
+Jadili masoko ya ziada (Corners, Cards, HT/FT, Combo/Props) na hatari zake.
+Tumia vigReport na slipSummary kama zipo. Weka tahadhari fupi ya bankroll.
+DATA: ${JSON.stringify({ vigReport, slipSummary })}
 SWALI: ${message || "Chambua screenshot hii ya mkeka."}
 `.trim();
 
@@ -102,18 +84,17 @@ SWALI: ${message || "Chambua screenshot hii ya mkeka."}
     );
 
     if (!res.ok) {
-      return json({ reply: `Gemini API ilirudisha ${res.status}. Kagua GEMINI_API_KEY.` }, 502);
+      const txt = await res.text();
+      return json({ reply: `Gemini ${res.status}: ${txt.slice(0, 180)}` }, 502);
     }
 
     const data = await res.json();
     const reply =
-      data.candidates?.[0]?.content?.parts
-        ?.map((p) => p.text || "")
-        .join("")
-        .trim() || "Sikupata jibu.";
+      data.candidates?.[0]?.content?.parts?.map((p) => p.text || "").join("").trim() ||
+      "Hakuna jibu.";
 
-    return json({ reply, math: { vigReport, slipSummary, valueCheck } });
-  } catch {
-    return json({ reply: "Hitilafu ya mtandao wakati wa kuita Gemini." }, 502);
+    return json({ reply, math: { vigReport, slipSummary } });
+  } catch (err) {
+    return json({ reply: `Kosa la mtandao: ${err.message || "fetch failed"}` }, 502);
   }
 }
